@@ -1,0 +1,5 @@
+{
+  "name": "Copy of Hospital Patient Records",
+  "description": "A desktop application for hospital staff to efficiently add, manage, edit, and search for patient records. Data is stored persistently in the browser.",
+  "requestFramePermissions": []
+}
