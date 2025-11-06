@@ -1,5 +1,6 @@
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Patient } from './types';
 import { patientService } from './services/patientService';
 import Header from './components/Header';
@@ -18,6 +19,7 @@ import { ArrowUpIcon } from './components/icons/ArrowUpIcon';
 import { TimeIcon } from './components/icons/TimeIcon';
 import { ClockIcon } from './components/icons/ClockIcon';
 import AppointmentAlert from './components/AppointmentAlert';
+import CommunicationsWidget from './components/CommunicationsWidget';
 
 interface DashboardPageProps {
   onNavigate: (page: 'login') => void;
@@ -26,6 +28,7 @@ interface DashboardPageProps {
 interface Notification {
   id: string;
   message: string;
+  type: 'appointment' | 'birthday' | 'festive';
 }
 
 // Create a single AudioContext instance to be reused.
@@ -50,7 +53,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [notifiedAppointments, setNotifiedAppointments] = useState<Set<string>>(new Set());
+  const [notifiedItems, setNotifiedItems] = useState<Set<string>>(new Set());
+  const lastCheckedDate = useRef<string | null>(null);
+
 
   const playAlertSound = useCallback(() => {
     if (!audioContext) return;
@@ -71,26 +76,78 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   useEffect(() => {
     const interval = setInterval(() => {
         const now = new Date();
+        
+        // 1. Check for appointments
         patients.forEach(patient => {
             if (patient.nextAppointment) {
                 const appointmentTime = new Date(patient.nextAppointment);
-                const notificationId = `${patient.id}-${patient.nextAppointment}`;
+                const notificationId = `appointment-${patient.id}-${patient.nextAppointment}`;
 
                 // Check if appointment is within the next minute and hasn't been notified
-                if (appointmentTime <= now && !notifiedAppointments.has(notificationId)) {
+                if (appointmentTime <= now && !notifiedItems.has(notificationId)) {
                     setNotifications(prev => [...prev, {
                         id: notificationId,
-                        message: `Appointment for ${patient.fullName} is starting now.`
+                        message: `Appointment for ${patient.fullName} is starting now.`,
+                        type: 'appointment'
                     }]);
-                    setNotifiedAppointments(prev => new Set(prev).add(notificationId));
+                    setNotifiedItems(prev => new Set(prev).add(notificationId));
                     playAlertSound();
                 }
             }
         });
+
+        // 2. Daily checks for birthdays and festive days
+        const todayStr = now.toDateString();
+        if (lastCheckedDate.current !== todayStr) {
+            const currentYear = now.getFullYear();
+            const currentMonth = now.getMonth();
+            const currentDay = now.getDate();
+
+            // Birthday check
+            patients.forEach(patient => {
+                if (patient.dob) {
+                    // Parse DOB in local timezone to avoid timezone shift issues
+                    const dob = new Date(`${patient.dob}T00:00:00`);
+                    if (dob.getMonth() === currentMonth && dob.getDate() === currentDay) {
+                        const eventId = `birthday-${patient.id}-${currentYear}`;
+                        if (!notifiedItems.has(eventId)) {
+                            setNotifications(prev => [...prev, {
+                                id: eventId,
+                                message: `It's ${patient.fullName}'s birthday! Remember to send a wish.`,
+                                type: 'birthday'
+                            }]);
+                            setNotifiedItems(prev => new Set(prev).add(eventId));
+                        }
+                    }
+                }
+            });
+            
+            // Festive season check
+            const festiveDates = [
+                { month: 11, day: 25, name: 'Christmas', message: "It's Christmas! Time to send festive greetings." },
+            ];
+
+            festiveDates.forEach(festiveDate => {
+                if (currentMonth === festiveDate.month && currentDay === festiveDate.day) {
+                    const eventId = `festive-${festiveDate.name}-${currentYear}`;
+                    if (!notifiedItems.has(eventId)) {
+                         setNotifications(prev => [...prev, {
+                            id: eventId,
+                            message: festiveDate.message,
+                            type: 'festive'
+                        }]);
+                        setNotifiedItems(prev => new Set(prev).add(eventId));
+                    }
+                }
+            });
+
+            lastCheckedDate.current = todayStr;
+        }
+
     }, 15000); // Check every 15 seconds
 
     return () => clearInterval(interval);
-  }, [patients, notifiedAppointments, playAlertSound]);
+  }, [patients, notifiedItems, playAlertSound]);
 
   useEffect(() => {
     const fetchPatients = async () => {
@@ -225,6 +282,17 @@ END:VCALENDAR`;
         pastDue: pastDueAppointments,
     }
   }, [patients]);
+  
+  const birthdayPatients = useMemo(() => {
+    const today = new Date();
+    const currentMonth = today.getMonth();
+    const currentDay = today.getDate();
+    return patients.filter(p => {
+        if (!p.dob) return false;
+        const dob = new Date(`${p.dob}T00:00:00`);
+        return dob.getMonth() === currentMonth && dob.getDate() === currentDay;
+    });
+  }, [patients]);
 
 
   return (
@@ -265,6 +333,8 @@ END:VCALENDAR`;
                 />
             </div>
         </div>
+
+        <CommunicationsWidget birthdayPatients={birthdayPatients} />
 
         <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex justify-between items-center mb-6">
             <div className="flex items-center gap-4">
@@ -319,6 +389,7 @@ END:VCALENDAR`;
                       key={notification.id}
                       message={notification.message}
                       onClose={() => setNotifications(prev => prev.filter(n => n.id !== notification.id))}
+                      type={notification.type}
                   />
               ))}
           </div>
